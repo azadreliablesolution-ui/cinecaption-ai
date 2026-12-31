@@ -1,0 +1,466 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Hardened Helper Functions ----
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(key) {
+      return key is string && key.size() == 10 && key.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.uid is string
+        && request.auth.uid.size() > 0
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 3
+        && request.auth.token.email.size() <= 254;
+    }
+
+    function isOwnerAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email.lower() == 'azad.reliablesolution@gmail.com';
+    }
+
+    function isUserDocOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isActiveUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
+    }
+
+    function isValidUsageMap(usage) {
+      return usage is map
+        && usage.keys().hasAll([
+          'videosUploaded',
+          'captionsGenerated',
+          'translations',
+          'brollAnalyzed',
+          'brollImagesGenerated',
+          'exportsCompleted'
+        ])
+        && usage.keys().hasOnly([
+          'videosUploaded',
+          'captionsGenerated',
+          'translations',
+          'brollAnalyzed',
+          'brollImagesGenerated',
+          'exportsCompleted'
+        ])
+        && usage.videosUploaded is number && usage.videosUploaded >= 0 && usage.videosUploaded <= 1000000
+        && usage.captionsGenerated is number && usage.captionsGenerated >= 0 && usage.captionsGenerated <= 1000000
+        && usage.translations is number && usage.translations >= 0 && usage.translations <= 1000000
+        && usage.brollAnalyzed is number && usage.brollAnalyzed >= 0 && usage.brollAnalyzed <= 1000000
+        && usage.brollImagesGenerated is number && usage.brollImagesGenerated >= 0 && usage.brollImagesGenerated <= 1000000
+        && usage.exportsCompleted is number && usage.exportsCompleted >= 0 && usage.exportsCompleted <= 1000000;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'status',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt',
+          'totalSessions',
+          'signupDateKey',
+          'usage'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'status',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt',
+          'totalSessions',
+          'signupDateKey',
+          'usage'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.photoURL is string && data.photoURL.size() <= 1024
+        && (data.photoURL == '' || data.photoURL.matches('^https://.*$'))
+        && (data.role == 'user' || data.role == 'owner')
+        && (data.status == 'active' || data.status == 'blocked')
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp
+        && data.updatedAt is timestamp
+        && data.totalSessions is number && data.totalSessions >= 1 && data.totalSessions <= 1000000
+        && isValidDateKey(data.signupDateKey)
+        && isValidUsageMap(data.usage);
+    }
+
+    function isValidUserProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'title',
+          'aspectRatio',
+          'captionCount',
+          'brollCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'title',
+          'status',
+          'aspectRatio',
+          'captionCount',
+          'brollCount',
+          'thumbnailDataUrl',
+          'mediaType',
+          'mediaName',
+          'mediaMimeType',
+          'mediaSize',
+          'mediaDuration',
+          'mediaWidth',
+          'mediaHeight',
+          'mediaTemplateUrl',
+          'storagePath',
+          'mediaUploadStatus',
+          'mediaUploadedAt',
+          'mediaSha256',
+          'mediaAssetsJson',
+          'version',
+          'stateJson',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == projectId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.aspectRatio is string && data.aspectRatio.size() >= 1 && data.aspectRatio.size() <= 24
+        && data.captionCount is number && data.captionCount >= 0 && data.captionCount <= 100000
+        && data.brollCount is number && data.brollCount >= 0 && data.brollCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('status' in data) || (data.status == 'editing' || data.status == 'completed'))
+        && (!('thumbnailDataUrl' in data) || (
+          data.thumbnailDataUrl is string
+          && data.thumbnailDataUrl.size() <= 120000
+          && (data.thumbnailDataUrl == '' || data.thumbnailDataUrl.matches('^data:image/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$'))
+        ))
+        && (!('mediaType' in data) || (data.mediaType == 'none' || data.mediaType == 'local-upload' || data.mediaType == 'template-url'))
+        && (!('mediaName' in data) || (data.mediaName is string && data.mediaName.size() <= 240))
+        && (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 100))
+        && (!('mediaSize' in data) || (data.mediaSize is number && data.mediaSize >= 0 && data.mediaSize <= 500000000))
+        && (!('mediaDuration' in data) || (data.mediaDuration is number && data.mediaDuration >= 0 && data.mediaDuration <= 86400))
+        && (!('mediaWidth' in data) || (data.mediaWidth is number && data.mediaWidth >= 0 && data.mediaWidth <= 16384))
+        && (!('mediaHeight' in data) || (data.mediaHeight is number && data.mediaHeight >= 0 && data.mediaHeight <= 16384))
+        && (!('mediaTemplateUrl' in data) || (
+          data.mediaTemplateUrl is string
+          && data.mediaTemplateUrl.size() <= 1024
+          && (data.mediaTemplateUrl == '' || data.mediaTemplateUrl.matches('^(https://|/)[^\\s]+$'))
+        ))
+        && (!('storagePath' in data) || (
+          data.storagePath is string
+          && data.storagePath.size() <= 512
+          && (
+            data.storagePath == ''
+            || data.storagePath.matches('^users/' + userId + '/projects/' + projectId + '/(original|media)/[^\\s]+$')
+          )
+        ))
+        && (!('mediaUploadStatus' in data) || (
+          data.mediaUploadStatus in ['none', 'pending', 'uploading', 'uploaded', 'failed', 'unconfigured']
+        ))
+        && (!('mediaUploadedAt' in data) || (
+          data.mediaUploadedAt is number && data.mediaUploadedAt >= 0 && data.mediaUploadedAt <= 9999999999999
+        ))
+        && (!('mediaSha256' in data) || (
+          data.mediaSha256 is string
+          && (data.mediaSha256 == '' || data.mediaSha256.matches('^[a-fA-F0-9]{64}$'))
+        ))
+        && (!('mediaAssetsJson' in data) || (
+          data.mediaAssetsJson is string && data.mediaAssetsJson.size() <= 32000
+        ))
+        && (!('version' in data) || (data.version is number && data.version >= 1 && data.version <= 10000000))
+        && (!('stateJson' in data) || (data.stateJson is string && data.stateJson.size() <= 750000));
+    }
+
+    function isValidActivityDay(data, userId, dateKey) {
+      return data.keys().hasAll([
+          'dateKey',
+          'ownerUid',
+          'sessions',
+          'actions',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dateKey',
+          'ownerUid',
+          'sessions',
+          'actions',
+          'updatedAt'
+        ])
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKey
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.sessions is number && data.sessions >= 0 && data.sessions <= 10000
+        && data.actions is number && data.actions >= 0 && data.actions <= 100000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminLog(data, logId) {
+      return data.keys().hasAll([
+          'id',
+          'actorUid',
+          'actorEmail',
+          'action',
+          'targetUid',
+          'targetEmail',
+          'details',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'actorUid',
+          'actorEmail',
+          'action',
+          'targetUid',
+          'targetEmail',
+          'details',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == logId
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 254
+        && data.actorEmail.lower() == 'azad.reliablesolution@gmail.com'
+        && (data.action == 'block_user' || data.action == 'unblock_user' || data.action == 'export_csv')
+        && data.targetUid is string && data.targetUid.size() <= 128
+        && data.targetEmail is string && data.targetEmail.size() <= 254
+        && data.details is string && data.details.size() <= 500
+        && data.createdAt == request.time;
+    }
+
+    // ---- Collection Rules ----
+
+    // User Profiles (contains PII: email, displayName, photoURL)
+    match /users/{userId} {
+      // Single-doc read restricted strictly to the owning user or verified Owner Admin
+      allow get: if isValidId(userId) && (isUserDocOwner(userId) || isOwnerAdmin());
+
+      // Directory list restricted strictly to the verified Owner Admin
+      allow list: if isOwnerAdmin();
+
+      // Registration create: user can only create their own profile with immutable initial role/status
+      allow create: if isValidId(userId)
+        && isUserDocOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'active'
+        && incoming().totalSessions == 1
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwnerAdmin() && incoming().role == 'owner')
+          || (!isOwnerAdmin() && incoming().role == 'user')
+        );
+
+      // Action-based update:
+      // 1) Active owner of profile updates login metadata / display info / usage counters (never role/status/uid/email/createdAt)
+      // 2) Verified Owner Admin can toggle account status ('active' | 'blocked')
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().signupDateKey == existing().signupDateKey
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isUserDocOwner(userId)
+            && existing().status == 'active'
+            && incoming().status == existing().status
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName',
+                  'photoURL',
+                  'lastLoginAt',
+                  'updatedAt',
+                  'totalSessions'
+                ])
+                && incoming().lastLoginAt == request.time
+                && incoming().totalSessions == existing().totalSessions + 1
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'usage',
+                  'updatedAt'
+                ])
+              )
+            )
+          )
+          || (
+            isOwnerAdmin()
+            && existing().role != 'owner'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'updatedAt'
+            ])
+          )
+        );
+
+      // User profile deletion is disabled via client SDK to preserve audit & admin history
+      allow delete: if false;
+
+      // User-isolated saved projects subcollection
+      match /projects/{projectId} {
+        allow get: if isValidId(userId)
+          && isValidId(projectId)
+          && (isUserDocOwner(userId) || isOwnerAdmin());
+
+        allow list: if isVerifiedUser()
+          && (
+            (request.auth.uid == userId && resource.data.ownerUid == request.auth.uid)
+            || isOwnerAdmin()
+          );
+
+        allow create: if isValidId(userId)
+          && isValidId(projectId)
+          && isUserDocOwner(userId)
+          && isValidUserProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isActiveUser(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(projectId)
+          && isUserDocOwner(userId)
+          && isValidUserProject(incoming(), userId, projectId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            !('version' in incoming())
+            || !('version' in existing())
+            || incoming().version == existing().version
+            || incoming().version == existing().version + 1
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'status',
+            'aspectRatio',
+            'captionCount',
+            'brollCount',
+            'thumbnailDataUrl',
+            'mediaType',
+            'mediaName',
+            'mediaMimeType',
+            'mediaSize',
+            'mediaDuration',
+            'mediaWidth',
+            'mediaHeight',
+            'mediaTemplateUrl',
+            'storagePath',
+            'mediaUploadStatus',
+            'mediaUploadedAt',
+            'mediaSha256',
+            'mediaAssetsJson',
+            'version',
+            'stateJson',
+            'updatedAt'
+          ])
+          && isActiveUser(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(projectId)
+          && isUserDocOwner(userId)
+          && isActiveUser(userId);
+      }
+
+      // Per-user daily activity counters
+      match /activity/{dateKey} {
+        allow get: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && (isUserDocOwner(userId) || isOwnerAdmin());
+
+        allow list: if isVerifiedUser()
+          && (
+            (request.auth.uid == userId && resource.data.ownerUid == request.auth.uid)
+            || isOwnerAdmin()
+          );
+
+        allow create: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isUserDocOwner(userId)
+          && isValidActivityDay(incoming(), userId, dateKey)
+          && incoming().updatedAt == request.time
+          && isActiveUser(userId);
+
+        allow update: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isUserDocOwner(userId)
+          && isValidActivityDay(incoming(), userId, dateKey)
+          && incoming().dateKey == existing().dateKey
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sessions',
+            'actions',
+            'updatedAt'
+          ])
+          && isActiveUser(userId);
+
+        allow delete: if false;
+      }
+    }
+
+    // Owner-only immutable administrative audit logs
+    match /adminLogs/{logId} {
+      allow get: if isValidId(logId) && isOwnerAdmin();
+      allow list: if isOwnerAdmin();
+      allow create: if isValidId(logId)
+        && isOwnerAdmin()
+        && isValidAdminLog(incoming(), logId);
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

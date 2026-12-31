@@ -1,0 +1,6 @@
+{
+  "name": "CineCaption AI",
+  "description": "Turn Every Word Into Cinema. Upload videos up to 100 MB and generate cinematic, editable subtitles in Hindi, Hinglish, English, and Gujarati.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

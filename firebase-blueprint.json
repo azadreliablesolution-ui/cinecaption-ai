@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "UserUsageStats": {
+      "title": "UserUsageStats",
+      "description": "Cumulative per-user feature usage counters inside a user profile.",
+      "type": "object",
+      "properties": {
+        "videosUploaded": { "type": "number", "description": "Total videos uploaded." },
+        "captionsGenerated": { "type": "number", "description": "Total AI caption runs." },
+        "translations": { "type": "number", "description": "Total caption translations." },
+        "brollAnalyzed": { "type": "number", "description": "Total AI B-roll analyses." },
+        "brollImagesGenerated": { "type": "number", "description": "Total AI B-roll visuals generated." },
+        "exportsCompleted": { "type": "number", "description": "Total exports initiated or completed." }
+      },
+      "required": [
+        "videosUploaded",
+        "captionsGenerated",
+        "translations",
+        "brollAnalyzed",
+        "brollImagesGenerated",
+        "exportsCompleted"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered Google Sign-In user profile stored in Cloud Firestore (strictly isolated; no passwords or Gmail content).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 1024 },
+        "role": { "type": "string", "enum": ["owner", "user"] },
+        "status": { "type": "string", "enum": ["active", "blocked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "totalSessions": { "type": "number" },
+        "signupDateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "usage": { "$ref": "#/entities/UserUsageStats" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "role",
+        "status",
+        "createdAt",
+        "lastLoginAt",
+        "updatedAt",
+        "totalSessions",
+        "signupDateKey",
+        "usage"
+      ]
+    },
+    "UserProject": {
+      "title": "UserProject",
+      "description": "Private user-isolated project document and compact editor state snapshot saved under each user's UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["editing", "completed"] },
+        "aspectRatio": { "type": "string", "maxLength": 24 },
+        "captionCount": { "type": "number" },
+        "brollCount": { "type": "number" },
+        "thumbnailDataUrl": { "type": "string", "maxLength": 120000 },
+        "mediaType": { "type": "string", "enum": ["none", "local-upload", "template-url"] },
+        "mediaName": { "type": "string", "maxLength": 240 },
+        "mediaMimeType": { "type": "string", "maxLength": 100 },
+        "mediaSize": { "type": "number" },
+        "mediaDuration": { "type": "number" },
+        "mediaWidth": { "type": "number" },
+        "mediaHeight": { "type": "number" },
+        "mediaTemplateUrl": { "type": "string", "maxLength": 1024 },
+        "storagePath": { "type": "string", "maxLength": 512 },
+        "mediaUploadStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "uploading", "uploaded", "failed", "unconfigured"]
+        },
+        "mediaUploadedAt": { "type": "number" },
+        "mediaSha256": { "type": "string", "maxLength": 64 },
+        "mediaAssetsJson": { "type": "string", "maxLength": 32000 },
+        "version": { "type": "number" },
+        "stateJson": { "type": "string", "maxLength": 750000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "title",
+        "aspectRatio",
+        "captionCount",
+        "brollCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityDay": {
+      "title": "ActivityDay",
+      "description": "Per-user daily session and feature action counter keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessions": { "type": "number" },
+        "actions": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "ownerUid", "sessions", "actions", "updatedAt"]
+    },
+    "AdminActionLog": {
+      "title": "AdminActionLog",
+      "description": "Immutable owner-only audit log for block/unblock administrative actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "action": { "type": "string", "enum": ["block_user", "unblock_user", "export_csv"] },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetEmail": { "type": "string", "maxLength": 254 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "actorUid",
+        "actorEmail",
+        "action",
+        "targetUid",
+        "targetEmail",
+        "details",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User registration profile containing PII (email, displayName, photoURL) and account status. Readable only by the owner of the document or the verified Owner Admin. Listable only by the verified Owner Admin."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/UserProject" },
+      "description": "Private user-isolated project metadata. Accessible only by the owning active user or the verified Owner Admin."
+    },
+    "/users/{userId}/activity/{dateKey}": {
+      "schema": { "$ref": "#/entities/ActivityDay" },
+      "description": "Daily activity counters scoped to the user's UID."
+    },
+    "/adminLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminActionLog" },
+      "description": "Immutable owner-only administrative action audit log. Readable and creatable only by the verified Owner Admin."
+    }
+  }
+}

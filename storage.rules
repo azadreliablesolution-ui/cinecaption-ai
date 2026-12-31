@@ -1,0 +1,104 @@
+rules_version = '2';
+
+// CineCaption AI — Hardened Firebase Storage Security Rules
+// Deploy AFTER enabling Cloud Storage for Firebase (requires Blaze plan)
+// and creating the bucket gen-lang-client-0709401839.firebasestorage.app.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global default-deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.uid is string
+        && request.auth.uid.size() > 0
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 3
+        && request.auth.token.email.size() <= 254;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSafeFilename(name) {
+      return name is string && name.size() >= 1 && name.size() <= 180 && !name.matches('.*\\.\\..*');
+    }
+
+    function isAllowedVideoUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 100 * 1024 * 1024
+        && request.resource.contentType in [
+          'video/mp4',
+          'video/quicktime',
+          'video/webm'
+        ];
+    }
+
+    function isAllowedMediaAssetUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 100 * 1024 * 1024
+        && (
+          request.resource.contentType in [
+            'video/mp4',
+            'video/quicktime',
+            'video/webm',
+            'image/jpeg',
+            'image/png',
+            'image/webp',
+            'audio/mpeg',
+            'audio/mp3',
+            'audio/wav',
+            'audio/x-wav',
+            'audio/mp4',
+            'audio/aac',
+            'audio/ogg',
+            'audio/webm'
+          ]
+        );
+    }
+
+    function isProjectOwner(userId, projectId) {
+      return isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(projectId)
+        && request.auth.uid == userId;
+    }
+
+    // Per-user, per-project isolated storage:
+    //   users/{userId}/projects/{projectId}/original/{filename}
+    match /users/{userId}/projects/{projectId}/original/{filename} {
+      allow get, list: if isProjectOwner(userId, projectId);
+      allow create, update: if isProjectOwner(userId, projectId)
+        && isSafeFilename(filename)
+        && isAllowedVideoUpload()
+        && request.resource.metadata.ownerUid == request.auth.uid
+        && request.resource.metadata.projectId == projectId;
+      allow delete: if isProjectOwner(userId, projectId);
+    }
+
+    // Additional project media assets (B-Roll clips, images, background music):
+    //   users/{userId}/projects/{projectId}/media/{assetId}/{filename}
+    match /users/{userId}/projects/{projectId}/media/{assetId}/{filename} {
+      allow get, list: if isProjectOwner(userId, projectId);
+      allow create, update: if isProjectOwner(userId, projectId)
+        && isValidId(assetId)
+        && isSafeFilename(filename)
+        && isAllowedMediaAssetUpload()
+        && request.resource.metadata.ownerUid == request.auth.uid
+        && request.resource.metadata.projectId == projectId;
+      allow delete: if isProjectOwner(userId, projectId);
+    }
+  }
+}
